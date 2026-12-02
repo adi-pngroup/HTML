@@ -691,12 +691,13 @@
         return '';
     }
 
-    function loadAuthData() {
+function loadAuthData() {
         if (!targetCompany) return;
         const loginBtn = document.getElementById("loginBtn");
         
-        // שליפה מדויקת לפי GID של גיליון העובדים
-        const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&gid=${EMPLOYEES_GID}&_t=${Date.now()}`;
+        // הוספת headers=1 ושאילתת SELECT מפורשת לעמודות A,B,C,D
+        const query = encodeURIComponent("SELECT A, B, C, D");
+        const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&gid=${EMPLOYEES_GID}&headers=1&tq=${query}&_t=${Date.now()}`;
 
         fetch(url)
             .then(res => res.text())
@@ -729,7 +730,6 @@
                 loginBtn.innerText = "התחברות למערכת ⬅️";
             });
     }
-
     window.addEventListener("DOMContentLoaded", loadAuthData);
 
     function toggleNewUserMode(isNew) {
