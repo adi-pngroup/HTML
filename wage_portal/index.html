@@ -423,7 +423,7 @@
                         <button type="button" class="toggle-password-btn" onclick="togglePasswordVisibility('loginPassword', this)" title="הצג/הסתר">👁️</button>
                     </div>
                 </div>
-                <button type="submit" class="btn-submit" id="loginBtn">התחברות למערכת ⬅️</button>
+                <button type="submit" class="btn-submit" id="loginBtn" disabled>טוען נתוני מערכת... ⏳</button>
             </form>
 
             <div style="text-align: center; margin-top: 15px;">
@@ -626,7 +626,7 @@
 
 <script>
     const SPREADSHEET_ID = "1k3kyQX2usPvs5xe6q1203CUZS1rcRQcp2E_H8CMVu8M"; 
-    const EMPLOYEES_GID = "1812873594";
+    const EMPLOYEES_SHEET_NAME = "עובדים";
     const INQUIRIES_SHEET_NAME = "Sheet1";
     const MESSAGES_SHEET_NAME = "הודעות פנייה";
     const MAKE_WEBHOOK_URL = "https://hook.eu1.make.com/2d79o32chny5995mdvvc3ok2pa9ov236";
@@ -664,6 +664,12 @@
         return digits;
     }
 
+    function cleanEmail(val) {
+        if (!val) return '';
+        // מסיר רווחים ותווים בלתי נראים (כמו LRM/RLM) וממיר לאותיות קטנות
+        return val.toString().replace(/[\s\u200B-\u200D\uFEFF\u200E\u200F]/g, '').toLowerCase();
+    }
+
     function togglePasswordVisibility(inputId, btn) {
         const input = document.getElementById(inputId);
         if (input.type === "password") {
@@ -675,17 +681,23 @@
         }
     }
 
-    // פונקציית עזר בטוחה לקריאת טקסט מתא בגיליון ללא שגיאות null
     function safeStr(cell) {
         if (!cell) return '';
-        if (cell.v !== null && cell.v !== undefined) return cell.v.toString().trim();
-        if (cell.f !== null && cell.f !== undefined) return cell.f.toString().trim();
+        if (cell.f !== null && cell.f !== undefined && cell.f.toString().trim() !== '') {
+            return cell.f.toString().trim();
+        }
+        if (cell.v !== null && cell.v !== undefined) {
+            return cell.v.toString().trim();
+        }
         return '';
     }
 
     function loadAuthData() {
         if (!targetCompany) return;
-        const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&gid=${EMPLOYEES_GID}&_t=${Date.now()}`;
+        const loginBtn = document.getElementById("loginBtn");
+        
+        // שליפה לפי שם הלשונית 'עובדים' למניעת טעויות GID
+        const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(EMPLOYEES_SHEET_NAME)}&_t=${Date.now()}`;
 
         fetch(url)
             .then(res => res.text())
@@ -696,29 +708,27 @@
 
                 employeesData = [];
                 rows.forEach(row => {
-                    if (row.c && row.c[0] && row.c[0].v) {
-                        const name = safeStr(row.c[0]);
-                        const email = safeStr(row.c[1]).toLowerCase();
-                        const company = safeStr(row.c[2]);
-                        
-                        // קריאה בטוחה של ת"ז/סיסמה
-                        let rawPass = '';
-                        if (row.c[3]) {
-                            rawPass = safeStr(row.c[3]);
-                        }
-                        const password = normalizeId(rawPass);
+                    if (!row.c) return;
+                    const name = safeStr(row.c[0]);
+                    const email = cleanEmail(safeStr(row.c[1]));
+                    const company = safeStr(row.c[2]);
+                    const rawPass = safeStr(row.c[3]);
+                    const password = normalizeId(rawPass);
 
-                        if (name && !name.includes("שם עובד")) {
-                            employeesData.push({ name, email, company, password, rawPass });
-                        }
+                    if (name && !name.includes("שם עובד") && email) {
+                        employeesData.push({ name, email, company, password, rawPass });
                     }
                 });
                 isEmployeesLoaded = true;
-                console.log("Employees data loaded successfully:", employeesData.length);
+                loginBtn.disabled = false;
+                loginBtn.innerText = "התחברות למערכת ⬅️";
+                console.log("Loaded employees:", employeesData.length);
             })
             .catch(err => {
                 console.error("Error loading auth data:", err);
-                showAlert("שגיאה בחיבור לגיליון עובדים. נא לוודא הרשאות ושיתוף לגיליון.", "error");
+                showAlert("שגיאה בחיבור לגיליון עובדים. נא לוודא שיתוף ציבורי לצפייה בגיליון.", "error");
+                loginBtn.disabled = false;
+                loginBtn.innerText = "נסה להתחבר שוב ⬅️";
             });
     }
 
@@ -732,42 +742,43 @@
 
     function handleLogin(e) {
         e.preventDefault();
-        const emailInput = document.getElementById("loginEmail").value.trim().toLowerCase();
-        const passInput = normalizeId(document.getElementById("loginPassword").value.trim());
+        const emailInput = cleanEmail(document.getElementById("loginEmail").value);
+        const passInput = normalizeId(document.getElementById("loginPassword").value);
 
         if (!isEmployeesLoaded) {
-            showAlert("המערכת עדיין טוענת את נתוני הגיליון, אנא המתן 2 שניות ונסה שוב...", "error");
+            showAlert("המערכת עדיין טוענת את נתוני הגיליון, אנא המתן רגע...", "error");
             loadAuthData();
             return;
         }
 
-        const userByEmail = employeesData.find(u => u.email === emailInput);
-
-        if (!userByEmail) {
-            showAlert(`כתובת המייל "${emailInput}" לא נמצאה בגיליון העובדים. ודא/י שהמייל נרשם בדיוק כפי שמופיע בגיליון.`, "error");
+        // חיפוש המייל - תחילה לפי החברה הנוכחית, ואם לא נמצא אז בכלל הגיליון כדי לתת הודעה ברורה
+        let userMatch = employeesData.find(u => u.email === emailInput && u.company === targetCompany);
+        
+        if (!userMatch) {
+            const otherCompanyUser = employeesData.find(u => u.email === emailInput);
+            if (otherCompanyUser) {
+                showAlert(`כתובת המייל רשומה תחת חברת "${otherCompanyUser.company}", אך הפורטל פתוח עבור "${targetCompany}".`, "error");
+                return;
+            }
+            showAlert(`כתובת המייל "${emailInput}" לא נמצאה בגיליון העובדים (נטענו ${employeesData.length} עובדים).`, "error");
             return;
         }
 
-        if (userByEmail.company !== targetCompany) {
-            showAlert(`עובד זה שייך לחברת "${userByEmail.company}", אך הפורטל פתוח עבור "${targetCompany}".`, "error");
+        if (!userMatch.password) {
+            showAlert(`לעובד/ת ${userMatch.name} עדיין לא הוגדרה סיסמה (תעודת זהות) בעמודה D בגיליון!`, "error");
             return;
         }
 
-        if (!userByEmail.password) {
-            showAlert(`לעובד/ת ${userByEmail.name} עדיין לא הוגדרה תעודת זהות / סיסמה בעמודה D בגיליון!`, "error");
-            return;
-        }
-
-        if (userByEmail.password !== passInput) {
-            showAlert(`הסיסמה שגויה! הוקלד: ${passInput} | בגיליון רשום: ${userByEmail.password}`, "error");
+        if (userMatch.password !== passInput) {
+            showAlert(`הסיסמה שגויה! נא לבדוק את מספר תעודת הזהות שהוקלד.`, "error");
             return;
         }
 
         document.getElementById("alertBox").style.display = "none";
         loggedInUser = {
-            name: userByEmail.name,
-            email: userByEmail.email,
-            company: userByEmail.company,
+            name: userMatch.name,
+            email: userMatch.email,
+            company: userMatch.company,
             isNew: false
         };
 
@@ -777,8 +788,8 @@
     function handleRegister(e) {
         e.preventDefault();
         const regName = document.getElementById("regName").value.trim();
-        const regEmail = document.getElementById("regEmail").value.trim().toLowerCase();
-        const regId = normalizeId(document.getElementById("regId").value.trim());
+        const regEmail = cleanEmail(document.getElementById("regEmail").value);
+        const regId = normalizeId(document.getElementById("regId").value);
         const regCompany = document.getElementById("regCompany").value;
 
         if (!regId || regId.length < 8) {
